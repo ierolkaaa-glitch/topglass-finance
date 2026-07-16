@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Top Glass — Учёт доходов и расходов</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root{
+    --blue:#1e5fb0; --blue-dark:#144583; --green:#1f9d55; --red:#d64545;
+    --bg:#f4f6fa; --card:#ffffff; --border:#e1e6ee; --text:#1c2733; --muted:#6b7789;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);}
+  #loginScreen{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--blue),var(--blue-dark));}
+  .loginBox{background:var(--card);padding:36px 32px;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.25);width:320px;text-align:center;}
+  .loginBox h1{font-size:20px;margin:0 0 4px;}
+  .loginBox p{color:var(--muted);font-size:13px;margin:0 0 20px;}
+  .loginBox input{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:15px;margin-bottom:10px;}
+  .loginBox button{width:100%;padding:10px;border:0;border-radius:8px;background:var(--blue);color:#fff;font-size:15px;cursor:pointer;}
+  .loginBox button:hover{background:var(--blue-dark);}
+  #loginError{color:var(--red);font-size:13px;min-height:18px;margin-top:6px;}
+  #app{display:none;max-width:1200px;margin:0 auto;padding:20px 16px 60px;}
+  header.topbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;}
+  header.topbar h1{font-size:20px;margin:0;color:var(--blue-dark);}
+  header.topbar .actions{display:flex;gap:8px;flex-wrap:wrap;}
+  button{font-family:inherit;}
+  .btn{padding:8px 14px;border:1px solid var(--border);border-radius:8px;background:#fff;cursor:pointer;font-size:13px;color:var(--text);}
+  .btn:hover{background:#f0f3f8;}
+  .btn-primary{background:var(--blue);color:#fff;border-color:var(--blue);}
+  .btn-primary:hover{background:var(--blue-dark);}
+  .btn-danger{color:var(--red);border-color:#f2c9c9;}
+  .btn-danger:hover{background:#fdecec;}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px;}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;}
+  .card .label{font-size:12px;color:var(--muted);margin-bottom:6px;}
+  .card .value{font-size:22px;font-weight:700;}
+  .card.balance .value{color:var(--blue-dark);}
+  .card.income .value{color:var(--green);}
+  .card.expense .value{color:var(--red);}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:18px;}
+  .panel h2{font-size:15px;margin:0 0 14px;color:var(--blue-dark);}
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;}
+  .field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);}
+  .field input,.field select{padding:7px 9px;border:1px solid var(--border);border-radius:7px;font-size:13px;min-width:130px;}
+  .formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;}
+  .toggleType{display:flex;gap:0;border-radius:8px;overflow:hidden;border:1px solid var(--border);width:fit-content;margin-bottom:12px;}
+  .toggleType button{border:0;padding:8px 18px;background:#fff;cursor:pointer;font-size:13px;}
+  .toggleType button.active[data-type="income"]{background:var(--green);color:#fff;}
+  .toggleType button.active[data-type="expense"]{background:var(--red);color:#fff;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th,td{padding:9px 8px;border-bottom:1px solid var(--border);text-align:left;}
+  th{color:var(--muted);font-weight:600;font-size:12px;}
+  tr:hover td{background:#f8fafc;}
+  .amt-income{color:var(--green);font-weight:600;}
+  .amt-expense{color:var(--red);font-weight:600;}
+  .tag{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;}
+  .tag-income{background:#e4f8ec;color:var(--green);}
+  .tag-expense{background:#fbe9e9;color:var(--red);}
+  .rowActions button{border:0;background:none;cursor:pointer;font-size:14px;padding:2px 5px;}
+  .chartsWrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  @media (max-width:800px){.chartsWrap{grid-template-columns:1fr;}}
+  .listEdit{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;}
+  .chip{background:#eef2f8;border-radius:14px;padding:4px 10px 4px 12px;font-size:12px;display:flex;align-items:center;gap:6px;}
+  .chip button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:13px;}
+  .addRow{display:flex;gap:8px;margin-top:6px;}
+  .addRow input{flex:1;padding:7px 9px;border:1px solid var(--border);border-radius:7px;font-size:13px;}
+  .settingsGrid{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  @media (max-width:800px){.settingsGrid{grid-template-columns:1fr;}}
+  .muted{color:var(--muted);font-size:12px;}
+  .fileLink{font-size:12px;color:var(--blue);text-decoration:none;}
+  .modalBg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;justify-content:center;z-index:50;}
+  .modalBg.show{display:flex;}
+  .modalBox{background:#fff;border-radius:12px;padding:20px;width:360px;max-width:90vw;}
+  .empty{text-align:center;color:var(--muted);padding:24px;font-size:13px;}
+  .footNote{font-size:12px;color:var(--muted);margin-top:6px;}
+  ::-webkit-scrollbar{height:8px;width:8px;}
+</style>
+</head>
+<body>
+
+<div id="loginScreen">
+  <div class="loginBox">
+    <h1>Top Glass Finance</h1>
+    <p>Введите пароль для доступа к учёту</p>
+    <input type="password" id="pwInput" placeholder="Пароль" autofocus>
+    <button class="btn-primary" style="background:var(--blue);color:#fff;" onclick="tryLogin()">Войти</button>
+    <div id="loginError"></div>
+  </div>
+</div>
+
+<div id="app">
+  <header class="topbar">
+    <h1>Top Glass — Доходы и расходы</h1>
+    <div class="actions">
+      <button class="btn" onclick="openSettings()">⚙ Настройки</button>
+      <button class="btn" onclick="exportJSON()">⬇ Резервная копия (JSON)</button>
+      <button class="btn" onclick="exportCSV()">⬇ Экспорт CSV</button>
+      <button class="btn" onclick="document.getElementById('importFile').click()">⬆ Импорт</button>
+      <input type="file" id="importFile" accept=".json" style="display:none" onchange="importJSON(event)">
+      <button class="btn btn-danger" onclick="logout()">Выйти</button>
+    </div>
+  </header>
+
+  <div class="cards">
+    <div class="card balance"><div class="label">Баланс сейчас (все операции)</div><div class="value" id="balanceNow">—</div></div>
+    <div class="card income"><div class="label">Доход за период</div><div class="value" id="periodIncome">—</div></div>
+    <div class="card expense"><div class="label">Расход за период</div><div class="value" id="periodExpense">—</div></div>
+    <div class="card"><div class="label">Итого за период</div><div class="value" id="periodNet">—</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>Добавить операцию</h2>
+    <div class="toggleType" id="typeToggle">
+      <button data-type="income" class="active" onclick="setFormType('income')">Доход</button>
+      <button data-type="expense" onclick="setFormType('expense')">Расход</button>
+    </div>
+    <div class="formGrid">
+      <div class="field"><label>Дата</label><input type="date" id="fDate"></div>
+      <div class="field"><label>Магазин / точка</label><select id="fStore"></select></div>
+      <div class="field"><label>Причина</label><select id="fReason"></select></div>
+      <div class="field"><label>Сумма</label><input type="number" id="fAmount" step="0.01" placeholder="0"></div>
+      <div class="field"><label>Комментарий (необязательно)</label><input type="text" id="fComment" placeholder="например: за март"></div>
+      <div class="field"><label>Файл / чек (необязательно)</label><input type="file" id="fFile"></div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;">
+      <button class="btn btn-primary" onclick="submitTransaction()">Добавить</button>
+      <button class="btn" id="cancelEditBtn" style="display:none" onclick="cancelEdit()">Отменить редактирование</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Фильтры</h2>
+    <div class="filters">
+      <div class="field"><label>Месяц</label><input type="month" id="filterMonth" onchange="onMonthFilterChange()"></div>
+      <div class="field"><label>С даты</label><input type="date" id="filterFrom" onchange="renderAll()"></div>
+      <div class="field"><label>По дату</label><input type="date" id="filterTo" onchange="renderAll()"></div>
+      <div class="field"><label>Магазин</label><select id="filterStore" onchange="renderAll()"></select></div>
+      <div class="field"><label>Причина</label><select id="filterReason" onchange="renderAll()"></select></div>
+      <div class="field"><label>Тип</label>
+        <select id="filterType" onchange="renderAll()">
+          <option value="all">Все</option>
+          <option value="income">Доход</option>
+          <option value="expense">Расход</option>
+        </select>
+      </div>
+      <div class="field"><label>&nbsp;</label><button class="btn" onclick="resetFilters()">Сбросить фильтры</button></div>
+    </div>
+  </div>
+
+  <div class="chartsWrap">
+    <div class="panel">
+      <h2>Расходы по причинам (за период)</h2>
+      <canvas id="chartReasons" height="220"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Доход и расход по месяцам</h2>
+      <canvas id="chartMonths" height="220"></canvas>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Операции</h2>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>Дата</th><th>Тип</th><th>Магазин</th><th>Причина</th><th>Сумма</th><th>Комментарий</th><th>Файл</th><th></th>
+      </tr></thead>
+      <tbody id="txTableBody"></tbody>
+    </table>
+    </div>
+    <div id="emptyState" class="empty" style="display:none">Операций не найдено — измените фильтры или добавьте первую запись.</div>
+  </div>
+</div>
+
+<!-- Settings modal -->
+<div class="modalBg" id="settingsModal">
+  <div class="modalBox" style="width:640px">
+    <h2 style="margin-top:0">Настройки</h2>
+    <div class="settingsGrid">
+      <div>
+        <h3 style="font-size:13px">Магазины / точки</h3>
+        <div class="listEdit" id="storesList"></div>
+        <div class="addRow"><input type="text" id="newStoreInput" placeholder="Новый магазин"><button class="btn" onclick="addStore()">+</button></div>
+
+        <h3 style="font-size:13px;margin-top:16px">Причины дохода</h3>
+        <div class="listEdit" id="incomeReasonsList"></div>
+        <div class="addRow"><input type="text" id="newIncomeReasonInput" placeholder="Новая причина"><button class="btn" onclick="addIncomeReason()">+</button></div>
+      </div>
+      <div>
+        <h3 style="font-size:13px">Причины расхода</h3>
+        <div class="listEdit" id="expenseReasonsList"></div>
+        <div class="addRow"><input type="text" id="newExpenseReasonInput" placeholder="Новая причина"><button class="btn" onclick="addExpenseReason()">+</button></div>
+
+        <h3 style="font-size:13px;margin-top:16px">Валюта</h3>
+        <input type="text" id="currencyInput" style="padding:7px 9px;border:1px solid var(--border);border-radius:7px;width:100px" maxlength="4">
+        <button class="btn" onclick="saveCurrency()">Сохранить</button>
+
+        <h3 style="font-size:13px;margin-top:16px">Сменить пароль</h3>
+        <input type="password" id="oldPw" placeholder="Текущий пароль" style="width:100%;margin-bottom:6px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;">
+        <input type="password" id="newPw" placeholder="Новый пароль" style="width:100%;margin-bottom:6px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;">
+        <button class="btn" onclick="changePassword()">Сменить пароль</button>
+        <div id="pwChangeMsg" class="footNote"></div>
+      </div>
+    </div>
+    <div style="margin-top:16px;text-align:right"><button class="btn btn-primary" onclick="closeSettings()">Готово</button></div>
+  </div>
+</div>
+
+<script>
+/* ---------- SHA-256 helper ---------- */
+async function sha256(text){
+  const enc = new TextEncoder().encode(text);
+  const buf = await crypto.subtle.digest('SHA-256', enc);
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+/* ---------- IndexedDB ---------- */
+const DB_NAME = 'topGlassFinanceDB';
+const DB_VERSION = 1;
+let db;
+
+function openDB(){
+  return new Promise((resolve,reject)=>{
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = (e)=>{
+      const _db = e.target.result;
+      if(!_db.objectStoreNames.contains('transactions')){
+        const s = _db.createObjectStore('transactions',{keyPath:'id',autoIncrement:true});
+        s.createIndex('date','date');
+        s.createIndex('store','store');
+        s.createIndex('reason','reason');
+        s.createIndex('type','type');
+      }
+      if(!_db.objectStoreNames.contains('config')){
+        _db.createObjectStore('config',{keyPath:'key'});
+      }
+    };
+    req.onsuccess = (e)=>{ db = e.target.result; resolve(db); };
+    req.onerror = (e)=> reject(e);
+  });
+}
+
+function tx(storeName, mode){
+  return db.transaction(storeName, mode).objectStore(storeName);
+}
+
+function idbGet(storeName, key){
+  return new Promise((resolve,reject)=>{
+    const r = tx(storeName,'readonly').get(key);
+    r.onsuccess = ()=>resolve(r.result);
+    r.onerror = (e)=>reject(e);
+  });
+}
+function idbGetAll(storeName){
+  return new Promise((resolve,reject)=>{
+    const r = tx(storeName,'readonly').getAll();
+    r.onsuccess = ()=>resolve(r.result);
+    r.onerror = (e)=>reject(e);
+  });
+}
+function idbPut(storeName, value){
+  return new Promise((resolve,reject)=>{
+    const r = tx(storeName,'readwrite').put(value);
+    r.onsuccess = ()=>resolve(r.result);
+    r.onerror = (e)=>reject(e);
+  });
+}
+function idbDelete(storeName, key){
+  return new Promise((resolve,reject)=>{
+    const r = tx(storeName,'readwrite').delete(key);
+    r.onsuccess = ()=>resolve();
+    r.onerror = (e)=>reject(e);
+  });
+}
+function idbClear(storeName){
+  return new Promise((resolve,reject)=>{
+    const r = tx(storeName,'readwrite').clear();
+    r.onsuccess = ()=>resolve();
+    r.onerror = (e)=>reject(e);
+  });
+}
+
+/* ---------- Default config ---------- */
+const DEFAULT_CONFIG = {
+  key:'settings',
+  passwordHash:'e94431032938a34b163796f29358119635b00667aca105b4a0822cbd2522913a', // Dinara.psypsy
+  currency:'₸',
+  stores:['ЖГ','КС','АЦ','ШР','ХБК','ВОКЗ/ЖД','ХРОМ','ОРАЛ','Склад'],
+  incomeReasons:['Дивиденды','Прочий доход'],
+  expenseReasons:['Аренда','Такси','Автобус','Реклама','Покупка юаней','Ремонт','Интернет','Коммунальные услуги','Зарплата','Логистика/доставка','Канцтовары','Прочее']
+};
+
+let CONFIG = null;
+let ALL_TX = [];
+let currentFormType = 'income';
+let editingId = null;
+let chartReasons, chartMonths;
+
+async function init(){
+  await openDB();
+  let cfg = await idbGet('config','settings');
+  if(!cfg){
+    cfg = DEFAULT_CONFIG;
+    await idbPut('config', cfg);
+  }
+  CONFIG = cfg;
+
+  if(sessionStorage.getItem('tgf_unlocked') === '1'){
+    showApp();
+  }
+
+  document.getElementById('pwInput').addEventListener('keydown', (e)=>{ if(e.key==='Enter') tryLogin(); });
+}
+
+async function tryLogin(){
+  const val = document.getElementById('pwInput').value;
+  const hash = await sha256(val);
+  if(hash === CONFIG.passwordHash){
+    sessionStorage.setItem('tgf_unlocked','1');
+    showApp();
+  } else {
+    document.getElementById('loginError').textContent = 'Неверный пароль';
+  }
+}
+
+function logout(){
+  sessionStorage.removeItem('tgf_unlocked');
+  location.reload();
+}
+
+async function showApp(){
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('fDate').value = todayStr();
+  ALL_TX = await idbGetAll('transactions');
+  populateSelects();
+  renderAll();
+}
+
+function todayStr(){
+  const d = new Date();
+  return d.toISOString().slice(0,10);
+}
+
+/* ---------- Populate dropdowns ---------- */
+function populateSelects(){
+  const storeSelects = [document.getElementById('fStore'), document.getElementById('filterStore')];
+  storeSelects.forEach((sel,idx)=>{
+    const isFilter = idx===1;
+    sel.innerHTML = '';
+    if(isFilter){
+      const o = document.createElement('option'); o.value=''; o.textContent='Все магазины'; sel.appendChild(o);
+    }
+    CONFIG.stores.forEach(s=>{
+      const o = document.createElement('option'); o.value=s; o.textContent=s; sel.appendChild(o);
+    });
+  });
+
+  const filterReasonSel = document.getElementById('filterReason');
+  filterReasonSel.innerHTML = '<option value="">Все причины</option>';
+  const allReasons = Array.from(new Set([...CONFIG.incomeReasons, ...CONFIG.expenseReasons]));
+  allReasons.forEach(r=>{
+    const o = document.createElement('option'); o.value=r; o.textContent=r; filterReasonSel.appendChild(o);
+  });
+
+  populateFormReasons();
+}
+
+function populateFormReasons(){
+  const sel = document.getElementById('fReason');
+  sel.innerHTML = '';
+  const list = currentFormType==='income' ? CONFIG.incomeReasons : CONFIG.expenseReasons;
+  list.forEach(r=>{
+    const o = document.createElement('option'); o.value=r; o.textContent=r; sel.appendChild(o);
+  });
+}
+
+function setFormType(type){
+  currentFormType = type;
+  document.querySelectorAll('#typeToggle button').forEach(b=>{
+    b.classList.toggle('active', b.dataset.type===type);
+  });
+  populateFormReasons();
+}
+
+/* ---------- Add / edit / delete transactions ---------- */
+async function submitTransaction(){
+  const date = document.getElementById('fDate').value;
+  const store = document.getElementById('fStore').value;
+  const reason = document.getElementById('fReason').value;
+  const amount = parseFloat(document.getElementById('fAmount').value);
+  const comment = document.getElementById('fComment').value.trim();
+  const fileInput = document.getElementById('fFile');
+
+  if(!date){ alert('Укажите дату'); return; }
+  if(!store){ alert('Выберите магазин'); return; }
+  if(!reason){ alert('Выберите причину'); return; }
+  if(!amount || amount<=0){ alert('Укажите сумму больше 0'); return; }
+
+  let fileObj = null;
+  if(fileInput.files && fileInput.files[0]){
+    const f = fileInput.files[0];
+    fileObj = { name: f.name, type: f.type, blob: f };
+  }
+
+  const record = {
+    type: currentFormType, date, store, reason, amount, comment,
+    file: fileObj, createdAt: Date.now()
+  };
+
+  if(editingId){
+    record.id = editingId;
+    if(!fileObj){
+      const existing = ALL_TX.find(t=>t.id===editingId);
+      record.file = existing ? existing.file : null;
+    }
+    await idbPut('transactions', record);
+  } else {
+    await idbPut('transactions', record);
+  }
+
+  await refreshTx();
+  clearForm();
+  cancelEdit();
+}
+
+async function refreshTx(){
+  ALL_TX = await idbGetAll('transactions');
+  renderAll();
+}
+
+function clearForm(){
+  document.getElementById('fDate').value = todayStr();
+  document.getElementById('fAmount').value = '';
+  document.getElementById('fComment').value = '';
+  document.getElementById('fFile').value = '';
+}
+
+function editTransaction(id){
+  const t = ALL_TX.find(x=>x.id===id);
+  if(!t) return;
+  editingId = id;
+  setFormType(t.type);
+  document.getElementById('fDate').value = t.date;
+  document.getElementById('fStore').value = t.store;
+  document.getElementById('fReason').value = t.reason;
+  document.getElementById('fAmount').value = t.amount;
+  document.getElementById('fComment').value = t.comment || '';
+  document.getElementById('cancelEditBtn').style.display = 'inline-block';
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+
+function cancelEdit(){
+  editingId = null;
+  document.getElementById('cancelEditBtn').style.display = 'none';
+}
+
+async function deleteTransaction(id){
+  if(!confirm('Удалить эту операцию?')) return;
+  await idbDelete('transactions', id);
+  await refreshTx();
+}
+
+/* ---------- Filters ---------- */
+function onMonthFilterChange(){
+  const m = document.getElementById('filterMonth').value;
+  if(m){
+    const [y,mo] = m.split('-').map(Number);
+    const from = new Date(y, mo-1, 1);
+    const to = new Date(y, mo, 0);
+    document.getElementById('filterFrom').value = from.toISOString().slice(0,10);
+    document.getElementById('filterTo').value = to.toISOString().slice(0,10);
+  }
+  renderAll();
+}
+
+function resetFilters(){
+  document.getElementById('filterMonth').value = '';
+  document.getElementById('filterFrom').value = '';
+  document.getElementById('filterTo').value = '';
+  document.getElementById('filterStore').value = '';
+  document.getElementById('filterReason').value = '';
+  document.getElementById('filterType').value = 'all';
+  renderAll();
+}
+
+function getFiltered(){
+  const from = document.getElementById('filterFrom').value;
+  const to = document.getElementById('filterTo').value;
+  const store = document.getElementById('filterStore').value;
+  const reason = document.getElementById('filterReason').value;
+  const type = document.getElementById('filterType').value;
+
+  return ALL_TX.filter(t=>{
+    if(from && t.date < from) return false;
+    if(to && t.date > to) return false;
+    if(store && t.store !== store) return false;
+    if(reason && t.reason !== reason) return false;
+    if(type !== 'all' && t.type !== type) return false;
+    return true;
+  }).sort((a,b)=> a.date===b.date ? a.createdAt-b.createdAt : a.date.localeCompare(b.date));
+}
+
+/* ---------- Render ---------- */
+function fmt(n){
+  return Math.round(n).toLocaleString('ru-RU') + ' ' + CONFIG.currency;
+}
+
+function renderAll(){
+  const filtered = getFiltered();
+  renderSummary(filtered);
+  renderTable(filtered);
+  renderCharts(filtered);
+}
+
+function renderSummary(filtered){
+  const totalIncome = ALL_TX.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
+  const totalExpense = ALL_TX.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);
+  document.getElementById('balanceNow').textContent = fmt(totalIncome-totalExpense);
+
+  const pIncome = filtered.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
+  const pExpense = filtered.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);
+  document.getElementById('periodIncome').textContent = fmt(pIncome);
+  document.getElementById('periodExpense').textContent = fmt(pExpense);
+  document.getElementById('periodNet').textContent = fmt(pIncome-pExpense);
+}
+
+function renderTable(filtered){
+  const body = document.getElementById('txTableBody');
+  body.innerHTML = '';
+  const sorted = [...filtered].sort((a,b)=> b.date===a.date ? b.createdAt-a.createdAt : b.date.localeCompare(a.date));
+
+  document.getElementById('emptyState').style.display = sorted.length ? 'none' : 'block';
+
+  sorted.forEach(t=>{
+    const tr = document.createElement('tr');
+    let fileCell = '';
+    if(t.file && t.file.blob){
+      const url = URL.createObjectURL(t.file.blob);
+      fileCell = `<a class="fileLink" href="${url}" download="${escapeHtml(t.file.name)}">📎 ${escapeHtml(t.file.name.slice(0,14))}</a>`;
+    }
+    tr.innerHTML = `
+      <td>${formatDate(t.date)}</td>
+      <td><span class="tag tag-${t.type}">${t.type==='income'?'Доход':'Расход'}</span></td>
+      <td>${escapeHtml(t.store)}</td>
+      <td>${escapeHtml(t.reason)}</td>
+      <td class="amt-${t.type}">${t.type==='income'?'+':'−'}${fmt(t.amount)}</td>
+      <td>${escapeHtml(t.comment||'')}</td>
+      <td>${fileCell}</td>
+      <td class="rowActions">
+        <button title="Редактировать" onclick="editTransaction(${t.id})">✏️</button>
+        <button title="Удалить" onclick="deleteTransaction(${t.id})">🗑️</button>
+      </td>`;
+    body.appendChild(tr);
+  });
+}
+
+function formatDate(iso){
+  const [y,m,d] = iso.split('-');
+  return `${d}.${m}.${y}`;
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* ---------- Charts ---------- */
+function renderCharts(filtered){
+  // Doughnut: expenses by reason within filtered set
+  const expenses = filtered.filter(t=>t.type==='expense');
+  const byReason = {};
+  expenses.forEach(t=>{ byReason[t.reason] = (byReason[t.reason]||0) + t.amount; });
+  const reasonLabels = Object.keys(byReason);
+  const reasonData = Object.values(byReason);
+
+  const ctx1 = document.getElementById('chartReasons').getContext('2d');
+  if(chartReasons) chartReasons.destroy();
+  chartReasons = new Chart(ctx1, {
+    type:'doughnut',
+    data:{
+      labels: reasonLabels.length? reasonLabels: ['Нет данных'],
+      datasets:[{
+        data: reasonLabels.length? reasonData: [1],
+        backgroundColor: reasonLabels.length? palette(reasonLabels.length): ['#e1e6ee']
+      }]
+    },
+    options:{ plugins:{ legend:{ position:'bottom', labels:{ boxWidth:12, font:{size:11} } } } }
+  });
+
+  // Bar/line: income vs expense by month (all-time, respecting store filter only)
+  const store = document.getElementById('filterStore').value;
+  const scope = store ? ALL_TX.filter(t=>t.store===store) : ALL_TX;
+  const byMonth = {};
+  scope.forEach(t=>{
+    const key = t.date.slice(0,7);
+    if(!byMonth[key]) byMonth[key] = {income:0, expense:0};
+    byMonth[key][t.type] += t.amount;
+  });
+  const months = Object.keys(byMonth).sort();
+  const ctx2 = document.getElementById('chartMonths').getContext('2d');
+  if(chartMonths) chartMonths.destroy();
+  chartMonths = new Chart(ctx2, {
+    type:'bar',
+    data:{
+      labels: months.length? months: ['Нет данных'],
+      datasets:[
+        { label:'Доход', data: months.map(m=>byMonth[m].income), backgroundColor:'#1f9d55' },
+        { label:'Расход', data: months.map(m=>byMonth[m].expense), backgroundColor:'#d64545' }
+      ]
+    },
+    options:{ plugins:{ legend:{ position:'bottom' } }, scales:{ y:{ beginAtZero:true } } }
+  });
+}
+
+function palette(n){
+  const base = ['#1e5fb0','#d64545','#e0a020','#1f9d55','#8e44ad','#16a085','#e67e22','#2c3e50','#c0392b','#27ae60','#2980b9','#f39c12'];
+  const out = [];
+  for(let i=0;i<n;i++) out.push(base[i%base.length]);
+  return out;
+}
+
+/* ---------- Settings modal ---------- */
+function openSettings(){
+  document.getElementById('currencyInput').value = CONFIG.currency;
+  renderChipList('storesList', CONFIG.stores, removeStore);
+  renderChipList('incomeReasonsList', CONFIG.incomeReasons, removeIncomeReason);
+  renderChipList('expenseReasonsList', CONFIG.expenseReasons, removeExpenseReason);
+  document.getElementById('settingsModal').classList.add('show');
+}
+function closeSettings(){
+  document.getElementById('settingsModal').classList.remove('show');
+}
+function renderChipList(elId, list, removeFn){
+  const el = document.getElementById(elId);
+  el.innerHTML = '';
+  list.forEach(item=>{
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.innerHTML = `<span>${escapeHtml(item)}</span>`;
+    const btn = document.createElement('button');
+    btn.textContent = '✕';
+    btn.onclick = ()=>removeFn(item);
+    chip.appendChild(btn);
+    el.appendChild(chip);
+  });
+}
+
+async function saveConfig(){
+  await idbPut('config', CONFIG);
+  populateSelects();
+}
+
+async function addStore(){
+  const input = document.getElementById('newStoreInput');
+  const val = input.value.trim();
+  if(!val) return;
+  if(!CONFIG.stores.includes(val)) CONFIG.stores.push(val);
+  input.value = '';
+  await saveConfig();
+  openSettings();
+}
+async function removeStore(name){
+  if(!confirm(`Удалить магазин "${name}" из списка?`)) return;
+  CONFIG.stores = CONFIG.stores.filter(s=>s!==name);
+  await saveConfig();
+  openSettings();
+}
+async function addIncomeReason(){
+  const input = document.getElementById('newIncomeReasonInput');
+  const val = input.value.trim();
+  if(!val) return;
+  if(!CONFIG.incomeReasons.includes(val)) CONFIG.incomeReasons.push(val);
+  input.value='';
+  await saveConfig();
+  openSettings();
+}
+async function removeIncomeReason(name){
+  if(!confirm(`Удалить причину "${name}"?`)) return;
+  CONFIG.incomeReasons = CONFIG.incomeReasons.filter(s=>s!==name);
+  await saveConfig();
+  openSettings();
+}
+async function addExpenseReason(){
+  const input = document.getElementById('newExpenseReasonInput');
+  const val = input.value.trim();
+  if(!val) return;
+  if(!CONFIG.expenseReasons.includes(val)) CONFIG.expenseReasons.push(val);
+  input.value='';
+  await saveConfig();
+  openSettings();
+}
+async function removeExpenseReason(name){
+  if(!confirm(`Удалить причину "${name}"?`)) return;
+  CONFIG.expenseReasons = CONFIG.expenseReasons.filter(s=>s!==name);
+  await saveConfig();
+  openSettings();
+}
+async function saveCurrency(){
+  const val = document.getElementById('currencyInput').value.trim();
+  if(!val) return;
+  CONFIG.currency = val;
+  await saveConfig();
+  renderAll();
+}
+async function changePassword(){
+  const oldPw = document.getElementById('oldPw').value;
+  const newPw = document.getElementById('newPw').value;
+  const msg = document.getElementById('pwChangeMsg');
+  const oldHash = await sha256(oldPw);
+  if(oldHash !== CONFIG.passwordHash){
+    msg.textContent = 'Текущий пароль неверен'; msg.style.color = 'var(--red)'; return;
+  }
+  if(!newPw || newPw.length<4){
+    msg.textContent = 'Новый пароль слишком короткий'; msg.style.color = 'var(--red)'; return;
+  }
+  CONFIG.passwordHash = await sha256(newPw);
+  await saveConfig();
+  document.getElementById('oldPw').value=''; document.getElementById('newPw').value='';
+  msg.textContent = 'Пароль изменён'; msg.style.color = 'var(--green)';
+}
+
+/* ---------- Export / Import ---------- */
+function blobToBase64(blob){
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onloadend = ()=> resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+function base64ToBlob(dataUrl){
+  const arr = dataUrl.split(',');
+  const mimeMatch = arr[0].match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : '';
+  const bstr = atob(arr[1]);
+  let n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  while(n--){ u8arr[n] = bstr.charCodeAt(n); }
+  return new Blob([u8arr], {type:mime});
+}
+
+async function exportJSON(){
+  const txs = await Promise.all(ALL_TX.map(async t=>{
+    const copy = {...t};
+    if(t.file && t.file.blob){
+      copy.file = { name: t.file.name, type: t.file.type, data: await blobToBase64(t.file.blob) };
+    }
+    return copy;
+  }));
+  const payload = { config: CONFIG, transactions: txs, exportedAt: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `topglass-finance-backup-${todayStr()}.json`;
+  a.click();
+}
+
+async function importJSON(event){
+  const file = event.target.files[0];
+  if(!file) return;
+  if(!confirm('Импорт заменит ВСЕ текущие данные (операции и настройки) данными из файла. Продолжить?')) { event.target.value=''; return; }
+  const text = await file.text();
+  const payload = JSON.parse(text);
+
+  await idbClear('transactions');
+  for(const t of payload.transactions){
+    const rec = {...t};
+    if(t.file && t.file.data){
+      rec.file = { name: t.file.name, type: t.file.type, blob: base64ToBlob(t.file.data) };
+    }
+    delete rec.id;
+    await idbPut('transactions', rec);
+  }
+  if(payload.config){
+    CONFIG = payload.config;
+    await idbPut('config', CONFIG);
+  }
+  await refreshTx();
+  populateSelects();
+  event.target.value = '';
+  alert('Импорт завершён');
+}
+
+function exportCSV(){
+  const filtered = getFiltered();
+  const rows = [['Дата','Тип','Магазин','Причина','Сумма','Комментарий']];
+  filtered.forEach(t=>{
+    rows.push([formatDate(t.date), t.type==='income'?'Доход':'Расход', t.store, t.reason, t.amount, t.comment||'']);
+  });
+  const csv = rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(';')).join('\n');
+  const blob = new Blob(['﻿'+csv], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `topglass-finance-${todayStr()}.csv`;
+  a.click();
+}
+
+init();
+</script>
+</body>
+</html>
