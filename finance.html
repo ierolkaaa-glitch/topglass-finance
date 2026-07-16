@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Top Glass — Учёт доходов и расходов</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
   :root{
     --blue:#1e5fb0; --blue-dark:#144583; --green:#1f9d55; --red:#d64545;
@@ -83,8 +86,8 @@
   <div class="loginBox">
     <h1>Top Glass Finance</h1>
     <p>Введите пароль для доступа к учёту</p>
-    <input type="password" id="pwInput" placeholder="Пароль" autofocus>
-    <button class="btn-primary" style="background:var(--blue);color:#fff;" onclick="tryLogin()">Войти</button>
+    <input type="password" id="pwInput" placeholder="Пароль" autofocus disabled>
+    <button class="btn-primary" id="loginBtn" style="background:var(--blue);color:#fff;" onclick="tryLogin()" disabled>Подключение…</button>
     <div id="loginError"></div>
   </div>
 </div>
@@ -215,75 +218,54 @@ async function sha256(text){
   return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 
-/* ---------- IndexedDB ---------- */
-const DB_NAME = 'topGlassFinanceDB';
-const DB_VERSION = 1;
-let db;
+/* ---------- Firebase (облачное хранилище) ---------- */
+const firebaseConfig = {
+  apiKey: "AIzaSyCPCSRH532mYdyKqaBG9mgQUgz15LKkO7s",
+  authDomain: "topglass-finance.firebaseapp.com",
+  projectId: "topglass-finance",
+  storageBucket: "topglass-finance.firebasestorage.app",
+  messagingSenderId: "532546459271",
+  appId: "1:532546459271:web:ee82976cd865848865ca22"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+const configDocRef = db.collection('topglass').doc('config');
+const txCollectionRef = db.collection('topglass').doc('store').collection('transactions');
+const MAX_FILE_BYTES = 700000; // ~700KB сырого файла (лимит документа Firestore ~1MB)
 
-function openDB(){
-  return new Promise((resolve,reject)=>{
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = (e)=>{
-      const _db = e.target.result;
-      if(!_db.objectStoreNames.contains('transactions')){
-        const s = _db.createObjectStore('transactions',{keyPath:'id',autoIncrement:true});
-        s.createIndex('date','date');
-        s.createIndex('store','store');
-        s.createIndex('reason','reason');
-        s.createIndex('type','type');
-      }
-      if(!_db.objectStoreNames.contains('config')){
-        _db.createObjectStore('config',{keyPath:'key'});
-      }
-    };
-    req.onsuccess = (e)=>{ db = e.target.result; resolve(db); };
-    req.onerror = (e)=> reject(e);
+let txUnsubscribe = null;
+
+function waitForAuth(){
+  return new Promise((resolve, reject)=>{
+    auth.onAuthStateChanged(user=>{
+      if(user) resolve(user);
+    });
+    auth.signInAnonymously().catch(reject);
   });
-}
-
-function tx(storeName, mode){
-  return db.transaction(storeName, mode).objectStore(storeName);
 }
 
-function idbGet(storeName, key){
-  return new Promise((resolve,reject)=>{
-    const r = tx(storeName,'readonly').get(key);
-    r.onsuccess = ()=>resolve(r.result);
-    r.onerror = (e)=>reject(e);
-  });
+async function loadOrCreateConfig(){
+  const snap = await configDocRef.get();
+  if(snap.exists){
+    return snap.data();
+  }
+  await configDocRef.set(DEFAULT_CONFIG);
+  return DEFAULT_CONFIG;
 }
-function idbGetAll(storeName){
-  return new Promise((resolve,reject)=>{
-    const r = tx(storeName,'readonly').getAll();
-    r.onsuccess = ()=>resolve(r.result);
-    r.onerror = (e)=>reject(e);
-  });
-}
-function idbPut(storeName, value){
-  return new Promise((resolve,reject)=>{
-    const r = tx(storeName,'readwrite').put(value);
-    r.onsuccess = ()=>resolve(r.result);
-    r.onerror = (e)=>reject(e);
-  });
-}
-function idbDelete(storeName, key){
-  return new Promise((resolve,reject)=>{
-    const r = tx(storeName,'readwrite').delete(key);
-    r.onsuccess = ()=>resolve();
-    r.onerror = (e)=>reject(e);
-  });
-}
-function idbClear(storeName){
-  return new Promise((resolve,reject)=>{
-    const r = tx(storeName,'readwrite').clear();
-    r.onsuccess = ()=>resolve();
-    r.onerror = (e)=>reject(e);
+
+function startTxListener(){
+  if(txUnsubscribe) return;
+  txUnsubscribe = txCollectionRef.onSnapshot(snap=>{
+    ALL_TX = snap.docs.map(d=>({ id: d.id, ...d.data() }));
+    renderAll();
+  }, err=>{
+    console.error('Ошибка синхронизации с сервером:', err);
   });
 }
 
 /* ---------- Default config ---------- */
 const DEFAULT_CONFIG = {
-  key:'settings',
   passwordHash:'b7d1bbbc3a587deb0e9db3f6b9db5adab892cbaaaeed443e19c8e16da3e085c6', // topglass2026
   currency:'₸',
   stores:['ЖГ','КС','АЦ','ШР','ХБК','ВОКЗ/ЖД','ХРОМ','ОРАЛ','Склад'],
@@ -298,13 +280,19 @@ let editingId = null;
 let chartReasons, chartMonths;
 
 async function init(){
-  await openDB();
-  let cfg = await idbGet('config','settings');
-  if(!cfg){
-    cfg = DEFAULT_CONFIG;
-    await idbPut('config', cfg);
+  try{
+    await waitForAuth();
+    CONFIG = await loadOrCreateConfig();
+  } catch(e){
+    console.error(e);
+    document.getElementById('loginError').textContent = 'Не удалось подключиться к серверу. Проверьте интернет и обновите страницу.';
+    return;
   }
-  CONFIG = cfg;
+
+  document.getElementById('pwInput').disabled = false;
+  const loginBtn = document.getElementById('loginBtn');
+  loginBtn.disabled = false;
+  loginBtn.textContent = 'Войти';
 
   if(sessionStorage.getItem('tgf_unlocked') === '1'){
     showApp();
@@ -333,9 +321,8 @@ async function showApp(){
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('app').style.display = 'block';
   document.getElementById('fDate').value = todayStr();
-  ALL_TX = await idbGetAll('transactions');
   populateSelects();
-  renderAll();
+  startTxListener();
 }
 
 function todayStr(){
@@ -385,6 +372,15 @@ function setFormType(type){
 }
 
 /* ---------- Add / edit / delete transactions ---------- */
+function fileToBase64(file){
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onloadend = ()=> resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 async function submitTransaction(){
   const date = document.getElementById('fDate').value;
   const store = document.getElementById('fStore').value;
@@ -398,36 +394,40 @@ async function submitTransaction(){
   if(!reason){ alert('Выберите причину'); return; }
   if(!amount || amount<=0){ alert('Укажите сумму больше 0'); return; }
 
-  let fileObj = null;
+  let fileName = null, fileType = null, fileData = null;
   if(fileInput.files && fileInput.files[0]){
     const f = fileInput.files[0];
-    fileObj = { name: f.name, type: f.type, blob: f };
+    if(f.size > MAX_FILE_BYTES){
+      alert('Файл слишком большой (максимум ~700 КБ). Сожмите файл или прикрепите файл меньшего размера.');
+      return;
+    }
+    fileName = f.name; fileType = f.type;
+    fileData = await fileToBase64(f);
   }
 
   const record = {
     type: currentFormType, date, store, reason, amount, comment,
-    file: fileObj, createdAt: Date.now()
+    fileName, fileType, fileData, createdAt: Date.now()
   };
 
-  if(editingId){
-    record.id = editingId;
-    if(!fileObj){
-      const existing = ALL_TX.find(t=>t.id===editingId);
-      record.file = existing ? existing.file : null;
+  try{
+    if(editingId){
+      if(!fileData){
+        const existing = ALL_TX.find(t=>t.id===editingId);
+        if(existing){ record.fileName = existing.fileName||null; record.fileType = existing.fileType||null; record.fileData = existing.fileData||null; }
+      }
+      await txCollectionRef.doc(editingId).set(record);
+    } else {
+      await txCollectionRef.add(record);
     }
-    await idbPut('transactions', record);
-  } else {
-    await idbPut('transactions', record);
+  } catch(e){
+    console.error(e);
+    alert('Не удалось сохранить операцию. Проверьте интернет-соединение.');
+    return;
   }
 
-  await refreshTx();
   clearForm();
   cancelEdit();
-}
-
-async function refreshTx(){
-  ALL_TX = await idbGetAll('transactions');
-  renderAll();
 }
 
 function clearForm(){
@@ -458,8 +458,12 @@ function cancelEdit(){
 
 async function deleteTransaction(id){
   if(!confirm('Удалить эту операцию?')) return;
-  await idbDelete('transactions', id);
-  await refreshTx();
+  try{
+    await txCollectionRef.doc(id).delete();
+  } catch(e){
+    console.error(e);
+    alert('Не удалось удалить операцию. Проверьте интернет-соединение.');
+  }
 }
 
 /* ---------- Filters ---------- */
@@ -536,9 +540,8 @@ function renderTable(filtered){
   sorted.forEach(t=>{
     const tr = document.createElement('tr');
     let fileCell = '';
-    if(t.file && t.file.blob){
-      const url = URL.createObjectURL(t.file.blob);
-      fileCell = `<a class="fileLink" href="${url}" download="${escapeHtml(t.file.name)}">📎 ${escapeHtml(t.file.name.slice(0,14))}</a>`;
+    if(t.fileData && t.fileName){
+      fileCell = `<a class="fileLink" href="${t.fileData}" download="${escapeHtml(t.fileName)}">📎 ${escapeHtml(t.fileName.slice(0,14))}</a>`;
     }
     tr.innerHTML = `
       <td>${formatDate(t.date)}</td>
@@ -549,8 +552,8 @@ function renderTable(filtered){
       <td>${escapeHtml(t.comment||'')}</td>
       <td>${fileCell}</td>
       <td class="rowActions">
-        <button title="Редактировать" onclick="editTransaction(${t.id})">✏️</button>
-        <button title="Удалить" onclick="deleteTransaction(${t.id})">🗑️</button>
+        <button title="Редактировать" onclick="editTransaction('${t.id}')">✏️</button>
+        <button title="Удалить" onclick="deleteTransaction('${t.id}')">🗑️</button>
       </td>`;
     body.appendChild(tr);
   });
@@ -647,7 +650,13 @@ function renderChipList(elId, list, removeFn){
 }
 
 async function saveConfig(){
-  await idbPut('config', CONFIG);
+  try{
+    await configDocRef.set(CONFIG);
+  } catch(e){
+    console.error(e);
+    alert('Не удалось сохранить настройки. Проверьте интернет-соединение.');
+    return;
+  }
   populateSelects();
 }
 
@@ -721,34 +730,8 @@ async function changePassword(){
 }
 
 /* ---------- Export / Import ---------- */
-function blobToBase64(blob){
-  return new Promise((resolve,reject)=>{
-    const reader = new FileReader();
-    reader.onloadend = ()=> resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-function base64ToBlob(dataUrl){
-  const arr = dataUrl.split(',');
-  const mimeMatch = arr[0].match(/:(.*?);/);
-  const mime = mimeMatch ? mimeMatch[1] : '';
-  const bstr = atob(arr[1]);
-  let n = bstr.length;
-  const u8arr = new Uint8Array(n);
-  while(n--){ u8arr[n] = bstr.charCodeAt(n); }
-  return new Blob([u8arr], {type:mime});
-}
-
 async function exportJSON(){
-  const txs = await Promise.all(ALL_TX.map(async t=>{
-    const copy = {...t};
-    if(t.file && t.file.blob){
-      copy.file = { name: t.file.name, type: t.file.type, data: await blobToBase64(t.file.blob) };
-    }
-    return copy;
-  }));
-  const payload = { config: CONFIG, transactions: txs, exportedAt: new Date().toISOString() };
+  const payload = { config: CONFIG, transactions: ALL_TX, exportedAt: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -759,24 +742,31 @@ async function exportJSON(){
 async function importJSON(event){
   const file = event.target.files[0];
   if(!file) return;
-  if(!confirm('Импорт заменит ВСЕ текущие данные (операции и настройки) данными из файла. Продолжить?')) { event.target.value=''; return; }
+  if(!confirm('Импорт заменит ВСЕ текущие данные (операции и настройки) данными из файла в облачной базе. Продолжить?')) { event.target.value=''; return; }
   const text = await file.text();
   const payload = JSON.parse(text);
 
-  await idbClear('transactions');
-  for(const t of payload.transactions){
-    const rec = {...t};
-    if(t.file && t.file.data){
-      rec.file = { name: t.file.name, type: t.file.type, blob: base64ToBlob(t.file.data) };
+  try{
+    const existing = await txCollectionRef.get();
+    const batchDeletes = existing.docs.map(d=>d.ref.delete());
+    await Promise.all(batchDeletes);
+
+    for(const t of payload.transactions){
+      const rec = {...t};
+      delete rec.id;
+      await txCollectionRef.add(rec);
     }
-    delete rec.id;
-    await idbPut('transactions', rec);
+    if(payload.config){
+      CONFIG = payload.config;
+      await configDocRef.set(CONFIG);
+    }
+  } catch(e){
+    console.error(e);
+    alert('Ошибка импорта. Проверьте интернет-соединение и попробуйте ещё раз.');
+    event.target.value = '';
+    return;
   }
-  if(payload.config){
-    CONFIG = payload.config;
-    await idbPut('config', CONFIG);
-  }
-  await refreshTx();
+
   populateSelects();
   event.target.value = '';
   alert('Импорт завершён');
