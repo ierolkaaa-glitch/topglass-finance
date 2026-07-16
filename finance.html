@@ -230,6 +230,7 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
+db.settings({ experimentalForceLongPolling: true, merge: true }); // надёжнее работает через прокси/антивирусы, которые блокируют потоковые соединения
 const configDocRef = db.collection('topglass').doc('config');
 const txCollectionRef = db.collection('topglass').doc('store').collection('transactions');
 const MAX_FILE_BYTES = 700000; // ~700KB сырого файла (лимит документа Firestore ~1MB)
